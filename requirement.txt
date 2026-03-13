@@ -1,0 +1,6 @@
+pyomo
+numpy
+matplotlib
+jupyter
+ipykernel
+cyipopt  # Requires Ipopt binary installed on PATH (system-level)
