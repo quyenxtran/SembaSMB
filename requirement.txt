@@ -1,5 +1,6 @@
 pyomo
 numpy
+pandas
 matplotlib
 jupyter
 ipykernel

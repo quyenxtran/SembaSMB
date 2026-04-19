@@ -56,11 +56,11 @@ def add_optimization(
     m.CR_cons = Constraint(m.comp, rule=CR_rule)
 
     try:
-        ga_idx = inputs.comps.index('GA') + 1
-        ma_idx = inputs.comps.index('MA') + 1
-        meoh_idx = inputs.comps.index('MeOH') + 1
-        water_idx = inputs.comps.index('Water') + 1
-    except ValueError as exc:
+        ga_idx = inputs.comp_index['GA']
+        ma_idx = inputs.comp_index['MA']
+        meoh_idx = inputs.comp_index['MeOH']
+        water_idx = inputs.comp_index['Water']
+    except KeyError as exc:
         raise ValueError("inputs.comps must include 'GA', 'MA', 'MeOH', and 'Water'") from exc
 
     ce_acid = sum(m.CE[i] for i in m.acid)

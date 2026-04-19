@@ -24,12 +24,16 @@ def compute_outlet_averages(m, inputs: SMBInputs) -> Dict[str, List[float]]:
 def compute_purity_recovery(m, inputs: SMBInputs, outlets: Dict[str, List[float]]) -> Dict[str, float]:
     ce = outlets['CE']
     cr = outlets['CR']
-    acid_idx = range(inputs.ncomp - 2)
+    acid_idx = tuple(idx - 1 for idx in inputs.acid_indices)
 
     ce_acid = sum(ce[i] for i in acid_idx)
     cf_acid = sum(inputs.dict_CF[i + 1] for i in acid_idx)
 
-    purity_ex_meoh_free = ce_acid / (sum(ce) - ce[-1])
+    if inputs.meoh_idx is None:
+        raise ValueError("inputs.comps must include 'MeOH'")
+    meoh_idx = inputs.meoh_idx - 1
+
+    purity_ex_meoh_free = ce_acid / (sum(ce) - ce[meoh_idx])
     purity_ex_overall = ce_acid / sum(ce)
 
     recovery_ex = ce_acid * value(m.UE) / (cf_acid * value(m.UF))

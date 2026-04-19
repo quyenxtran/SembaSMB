@@ -6,6 +6,11 @@ from pyomo.environ import value
 from .smb_config import SMBConfig, SMBInputs
 
 
+def _component_colors(ncomp: int):
+    palette = list(plt.cm.tab10.colors) + list(plt.cm.Set2.colors)
+    return [palette[idx % len(palette)] for idx in range(ncomp)]
+
+
 def extract_profiles(m, inputs: SMBInputs, time_index=None):
     if time_index is None:
         time_index = m.t.at(-1)
@@ -44,7 +49,7 @@ def _profile_title(config: SMBConfig, inputs: SMBInputs) -> str:
 
 
 def _plot_profile_axes(ax, m, x, y, config: SMBConfig, inputs: SMBInputs, ylabel: str, ylim, mode: str, title: str):
-    colors = ['k', 'b', 'g', 'fuchsia']
+    colors = _component_colors(inputs.ncomp)
     for j in range(inputs.ncomp):
         ax.plot(x, y[j], c=colors[j])
 
@@ -186,7 +191,7 @@ def plot_profiles(
         y1 = c1 * 1000.0
 
     ax = axes[1]
-    colors = ['k', 'b', 'g', 'fuchsia']
+    colors = _component_colors(inputs.ncomp)
     for j in range(inputs.ncomp):
         ax.plot(x0, y0[j], c=colors[j], linestyle='-', label=f"{inputs.comps[j]} (t=0)")
         ax.plot(x1, y1[j], c=colors[j], linestyle='--', label=f"{inputs.comps[j]} (t=t_step)")

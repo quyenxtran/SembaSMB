@@ -7,6 +7,7 @@ from pyomo.environ import (
     Param,
     PositiveReals,
     RangeSet,
+    Set,
     Var,
 )
 
@@ -20,7 +21,7 @@ def build_model(config: SMBConfig, inputs: SMBInputs) -> ConcreteModel:
     m.t = ContinuousSet(bounds=(0.0, 1.0))
     m.col = RangeSet(inputs.ncols)
     m.comp = RangeSet(inputs.ncomp)
-    m.acid = RangeSet(inputs.ncomp - 2)
+    m.acid = Set(initialize=inputs.acid_indices, ordered=True)
 
     m.L = Param(initialize=config.L)
     m.area = Param(initialize=inputs.area)
