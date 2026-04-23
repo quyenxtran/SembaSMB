@@ -1,0 +1,4 @@
+Case,Purity ex (MeOH-free),Recovery ex GA,Recovery ex MA,Productivity ex GA+MA,Min slack,Feasible,Hotspot zone,Hotspot column,Hotspot max S,Hotspot time (min)
+Base,0.0622,0.857587,0.611161,0.005318,-0.7878,FALSE,3,6,0.408754,0
+A,0.70079,0.845596,0.766873,0.005297,-0.14921,FALSE,4,6,0.411012,0
+B,0.168465,0.97381,0.907326,0.011377,-0.681535,FALSE,4,8,0.411712,3.733336

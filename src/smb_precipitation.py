@@ -450,6 +450,25 @@ def _markdown_table(df: pd.DataFrame, columns: Sequence[str], max_rows: Optional
     return '\n'.join(lines)
 
 
+def _format_case_list(case_order: Sequence[str]) -> str:
+    cases = [f"`{str(case_id)}`" for case_id in case_order]
+    if not cases:
+        return "the modeled cases"
+    if len(cases) == 1:
+        return cases[0]
+    if len(cases) == 2:
+        return f"{cases[0]} and {cases[1]}"
+    return f"{', '.join(cases[:-1])}, and {cases[-1]}"
+
+
+def _comparison_slug(case_order: Sequence[str]) -> str:
+    safe_parts = []
+    for case_id in case_order:
+        safe = ''.join(ch if str(ch).isalnum() or ch in ('-', '_') else '_' for ch in str(case_id))
+        safe_parts.append(safe or 'case')
+    return '_vs_'.join(safe_parts) if safe_parts else 'comparison'
+
+
 def build_case_pair_precipitation_note(
     report_title: str,
     deep_research_note: str,
@@ -457,19 +476,48 @@ def build_case_pair_precipitation_note(
     ranked_hotspots_df: pd.DataFrame,
     embed_paths: Mapping[str, Path],
     vault_root: Path,
+    case_order: Optional[Sequence[str]] = None,
 ) -> str:
     embeds = {name: _obsidian_embed(path, vault_root) for name, path in embed_paths.items()}
+    case_order = list(
+        case_order
+        or case_summary_df.get('case', pd.Series(dtype=str)).dropna().astype(str).tolist()
+        or ranked_hotspots_df.get('case', pd.Series(dtype=str)).dropna().astype(str).unique().tolist()
+    )
+    case_phrase = _format_case_list(case_order)
+    comparison_label = ' vs '.join(case_order) if case_order else 'Case comparison'
     if not case_summary_df.empty and (pd.to_numeric(case_summary_df['peak_max_S'], errors='coerce') <= 1.0).all():
         trend_callout = [
             "> [!warning]",
-            "> The current surrogate keeps both Kraton `A` and `B` below the precipitation threshold (`supersaturation_index <= 1`).",
-            "> This means the model does **not** yet reproduce the observed lab difference, so treat the result as a thermodynamic/transport model gap rather than a contradiction in the experiments.",
+            "> The current surrogate keeps all modeled cases below the precipitation threshold (`supersaturation_index <= 1`).",
+            "> This means the model does **not** yet reproduce the observed precipitation split, so treat the result as a thermodynamic/transport model gap rather than a contradiction in the experiments.",
         ]
     else:
         trend_callout = [
             "> [!success]",
             "> The current surrogate separates the cases strongly enough to flag at least one precipitation-risk hot spot.",
         ]
+    figure_lines = [
+        "## Figures",
+        "",
+    ]
+    for case_id in case_order:
+        figure_lines.extend(
+            [
+                f"### Case {case_id}",
+                embeds.get(f'{case_id}_supersaturation_heatmap', ''),
+                "",
+                embeds.get(f'{case_id}_meoh_heatmap', ''),
+                "",
+            ]
+        )
+    figure_lines.extend(
+        [
+            f"### {comparison_label}",
+            embeds.get('case_pair_hotspots', ''),
+            "",
+        ]
+    )
     return "\n".join(
         [
             "---",
@@ -488,7 +536,7 @@ def build_case_pair_precipitation_note(
             f"Related research: [[{deep_research_note}]]",
             "",
             "> [!summary]",
-            "> This note compares Kraton `A` and `B` with an explicit `Na2SO4` tracer inside the SMB columns.",
+            f"> This note compares {case_phrase} with an explicit `Na2SO4` tracer inside the SMB columns.",
             "> `C*` is a provisional report-driven surrogate, so disagreement with lab behavior should be treated as a model gap, not a data error.",
             "",
             *trend_callout,
@@ -529,23 +577,9 @@ def build_case_pair_precipitation_note(
             "",
             "- `Na2SO4` risk localizes where `supersaturation_index = salt_gL / C*` exceeds `1.0`.",
             "- Compare the supersaturation heatmaps with the MeOH wt% heatmaps to distinguish solvent-driven risk from tracer accumulation.",
-            "- Use the hotspot panel to identify which zone-column segments separate case `A` from case `B`.",
+            "- Use the hotspot panel to identify which zone-column segments separate the modeled cases.",
             "",
-            "## Figures",
-            "",
-            "### Case A",
-            embeds.get('A_supersaturation_heatmap', ''),
-            "",
-            embeds.get('A_meoh_heatmap', ''),
-            "",
-            "### Case B",
-            embeds.get('B_supersaturation_heatmap', ''),
-            "",
-            embeds.get('B_meoh_heatmap', ''),
-            "",
-            "### A vs B",
-            embeds.get('case_pair_hotspots', ''),
-            "",
+            *figure_lines,
             "## Model Notes",
             "",
             "- `C*` follows the research-note surrogate `0.19 * exp(-5 z_meoh) * exp(0.015 * (T - 25))` in kg/kg salt-free solvent.",
@@ -561,7 +595,7 @@ def export_case_pair_precipitation_analysis(
     report_note_path: Path | str,
     deep_research_note: str = 'salt-precipitation-deep-research-report',
     vault_root: Optional[Path | str] = None,
-    report_title: str = 'Kraton A vs B Column Salt Precipitation Report',
+    report_title: str = 'Kraton Column Salt Precipitation Report',
     top_hotspots: int = 12,
 ) -> dict[str, ZonePrecipitationOutputs]:
     output_root = Path(output_root)
@@ -570,6 +604,9 @@ def export_case_pair_precipitation_analysis(
     if vault_root is None:
         vault_root = Path.cwd()
     vault_root = Path(vault_root)
+    case_order = [str(case_record['case_id']) for case_record in case_results]
+    comparison_label = ' vs '.join(case_order) if case_order else 'Case comparison'
+    comparison_slug = _comparison_slug(case_order)
 
     case_outputs: dict[str, ZonePrecipitationOutputs] = {}
     all_summary_frames: list[pd.DataFrame] = []
@@ -657,17 +694,17 @@ def export_case_pair_precipitation_analysis(
         if all_summary_frames
         else pd.DataFrame(columns=SUMMARY_COLUMNS)
     )
-    comparison_summary.to_csv(comparison_dir / 'A_vs_B_zone_precip_summary.csv', index=False)
+    comparison_summary.to_csv(comparison_dir / f'{comparison_slug}_zone_precip_summary.csv', index=False)
 
     case_summary_df = pd.DataFrame(summary_rows).sort_values('case').reset_index(drop=True)
     ranked_hotspots_df = comparison_summary.sort_values(['max_S', 'case'], ascending=[False, True]).reset_index(drop=True)
-    ranked_hotspots_df.to_csv(comparison_dir / 'A_vs_B_ranked_hotspots.csv', index=False)
+    ranked_hotspots_df.to_csv(comparison_dir / f'{comparison_slug}_ranked_hotspots.csv', index=False)
 
-    pair_plot_path = comparison_dir / 'A_vs_B_hotspot_comparison.png'
+    pair_plot_path = comparison_dir / f'{comparison_slug}_hotspot_comparison.png'
     plot_case_pair_zone_column_comparison(
         ranked_hotspots_df,
-        case_order=[str(item['case_id']) for item in case_results],
-        title='A vs B precipitation hot spots',
+        case_order=case_order,
+        title=f'{comparison_label} precipitation hot spots',
         top_n=top_hotspots,
         show=False,
         save_path=pair_plot_path,
@@ -681,6 +718,7 @@ def export_case_pair_precipitation_analysis(
         ranked_hotspots_df=ranked_hotspots_df,
         embed_paths=embed_paths,
         vault_root=vault_root,
+        case_order=case_order,
     )
     report_note_path.parent.mkdir(parents=True, exist_ok=True)
     report_note_path.write_text(note_text, encoding='utf-8')

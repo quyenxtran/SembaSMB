@@ -53,17 +53,23 @@ def _plot_profile_axes(ax, m, x, y, config: SMBConfig, inputs: SMBInputs, ylabel
     for j in range(inputs.ncomp):
         ax.plot(x, y[j], c=colors[j])
 
-    count = len(x)
+    _set_spatial_axis(ax, count=len(x), config=config, inputs=inputs, ylabel=ylabel, ylim=ylim, mode=mode)
+    ax.set_title(title + f") D/F = {value(m.UD / m.UF):.3f}")
+    ax.legend(inputs.comps, loc='upper center', bbox_to_anchor=(0.5, -0.26), ncol=2)
+
+
+def _set_spatial_axis(ax, count: int, config: SMBConfig, inputs: SMBInputs, ylabel: str, ylim, mode: str):
     ax.set_xticks(
         np.linspace(0, count, 9),
         [str(int(i)) for i in np.linspace(0, config.L * inputs.ncols, 9)],
     )
     ax.set_ylabel(ylabel)
     ax.set_xlabel('SMB Length (cm)')
-    ax.set_title(title + f") D/F = {value(m.UD / m.UF):.3f}")
-    ax.legend(inputs.comps, loc='upper center', bbox_to_anchor=(0.5, -0.26), ncol=2)
     ax.set_ylim(ylim)
+    _annotate_section_markers(ax, inputs, count, mode=mode)
 
+
+def _annotate_section_markers(ax, inputs: SMBInputs, count: int, mode: str):
     s = ['D', 'E', 'F', 'R']
     a = ['->', '<-', '->', '<-']
     nc_string = [0, inputs.nc[0], inputs.nc[0] + inputs.nc[1], inputs.nc[0] + inputs.nc[1] + inputs.nc[2]]
@@ -77,6 +83,85 @@ def _plot_profile_axes(ax, m, x, y, config: SMBConfig, inputs: SMBInputs, ylabel
             arrowprops=dict(arrowstyle=a[i], lw=1),
             fontsize=14,
         )
+
+
+def _extract_outlet_time_series(m, inputs: SMBInputs):
+    col_ex = inputs.nc[0]
+    x_out = m.x.at(-1)
+    t_points = list(m.t)
+    time_norm = np.array([float(t) for t in t_points], dtype=float)
+    time_abs = time_norm * float(inputs.tstep)
+    c_num = np.zeros((inputs.ncomp, len(t_points)))
+
+    for j in range(inputs.ncomp):
+        for idx, t in enumerate(t_points):
+            c_num[j, idx] = value(m.C[col_ex, j + 1, t, x_out])
+
+    return time_abs, c_num
+
+
+def _plot_extract_outlet_panel(ax, m, inputs: SMBInputs, mode: str, ylabel: str, ylim):
+    time_abs, c_num = _extract_outlet_time_series(m, inputs)
+    colors = _component_colors(inputs.ncomp)
+
+    if mode == 'wt%':
+        totals = np.maximum(np.sum(c_num, axis=0), 1e-12)
+        y = c_num / totals * 100.0
+    else:
+        y = c_num * 1000.0
+
+    for j in range(inputs.ncomp):
+        ax.plot(time_abs, y[j], c=colors[j], label=inputs.comps[j])
+
+    ax.set_xlabel('Time in cycle (min)')
+    ax.set_ylabel(ylabel)
+    ax.set_ylim(ylim)
+    ax.set_title('Extract outlet CSS profile')
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.26), ncol=2)
+
+
+def _plot_precipitation_heatmap_panel(
+    fig,
+    ax,
+    zone_precip_points,
+    value_col: str,
+    title: str,
+    cmap: str,
+    colorbar_label: str,
+):
+    if zone_precip_points.empty:
+        ax.set_title(title)
+        ax.set_xlabel('Column position (column index + x_norm)')
+        ax.set_ylabel('Time norm')
+        ax.text(0.5, 0.5, 'No precipitation analysis data', ha='center', va='center', transform=ax.transAxes)
+        return
+
+    plot_df = zone_precip_points.copy()
+    plot_df['x_abs'] = (plot_df['column'].astype(float) - 1.0) + plot_df['x_norm'].astype(float)
+    heatmap = (
+        plot_df.groupby(['time_norm', 'x_abs'], as_index=False)[value_col]
+        .mean()
+        .pivot(index='time_norm', columns='x_abs', values=value_col)
+        .sort_index()
+    )
+    img = ax.imshow(
+        heatmap.to_numpy(),
+        aspect='auto',
+        origin='lower',
+        cmap=cmap,
+        extent=[
+            float(heatmap.columns.min()),
+            float(heatmap.columns.max()),
+            float(heatmap.index.min()),
+            float(heatmap.index.max()),
+        ],
+    )
+    ax.set_xlabel('Column position (column index + x_norm)')
+    ax.set_ylabel('Time norm')
+    ax.set_title(title)
+    colorbar = fig.colorbar(img, ax=ax, fraction=0.046, pad=0.04)
+    colorbar.set_label(colorbar_label)
 
 
 def _format_sigfigs(value, sigfigs: int) -> str:
@@ -171,13 +256,30 @@ def plot_profiles(
 
     # Plot final time profile
     title_base = _profile_title(config, inputs)
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    include_precipitation_panels = inputs.salt_idx is not None and show_time_endpoints
+    if show_time_endpoints and include_precipitation_panels:
+        fig, axes = plt.subplots(3, 2, figsize=(16, 12))
+        axes = np.asarray(axes).reshape(-1)
+    elif show_time_endpoints:
+        fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+        axes = np.asarray(axes).reshape(-1)
+    else:
+        fig, ax_single = plt.subplots(1, 1, figsize=(7, 5))
+        axes = np.array([ax_single])
+
     ax = axes[0]
     _plot_profile_axes(ax, m, x, y, config, inputs, ylabel, ylim, mode, title_base)
     if mode == 'wt%':
         ax.axhline(40, color='r', linestyle='--')
 
     if not show_time_endpoints:
+        fig.tight_layout()
+        if save_dir:
+            os.makedirs(save_dir, exist_ok=True)
+            run_label = _safe_run_name(inputs.run_name) if inputs.run_name else "run"
+            filename = f"{run_label}_{mode}.png"
+            fig.savefig(os.path.join(save_dir, filename), dpi=300, bbox_inches='tight')
+        plt.show()
         return
     # Plot time endpoint profiles
     x0, c0 = extract_profiles(m, inputs, time_index=m.t.at(1)) # initial time
@@ -197,47 +299,60 @@ def plot_profiles(
         ax.plot(x1, y1[j], c=colors[j], linestyle='--', label=f"{inputs.comps[j]} (t=t_step)")
 
     count0 = len(x0)
-    ax.set_xticks(
-        np.linspace(0, count0, 9),
-        [str(int(i)) for i in np.linspace(0, config.L * inputs.ncols, 9)],
-    )
-    ax.set_ylabel(ylabel)
-    ax.set_xlabel('SMB Length (cm)')
+    _set_spatial_axis(ax, count=count0, config=config, inputs=inputs, ylabel=ylabel, ylim=ylim, mode=mode)
     ax.set_title(title_base + ") t=0 vs t=t_step")
-    ax.set_ylim(ylim)
     ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.17), ncol=2)
     if mode == 'wt%':
         ax.axhline(40, color='r', linestyle='--')
 
-    s = ['D', 'E', 'F', 'R']
-    a = ['->', '<-', '->', '<-']
-    nc_string = [0, inputs.nc[0], inputs.nc[0] + inputs.nc[1], inputs.nc[0] + inputs.nc[1] + inputs.nc[2]]
+    ax = axes[2]
+    _plot_extract_outlet_panel(ax, m, inputs, mode=mode, ylabel=ylabel, ylim=ylim)
 
-    for i in range(len(s)):
-        ax.annotate(
-            s[i],
-            xy=((nc_string[i]) / inputs.ncols * count0, 0),
-            xytext=((nc_string[i]) / inputs.ncols * count0, 20 if mode == 'wt%' else 100),
-            horizontalalignment='center',
-            arrowprops=dict(arrowstyle=a[i], lw=1),
-            fontsize=14,
+    if include_precipitation_panels:
+        from .smb_precipitation import analyze_css_zone_precipitation
+
+        precip_outputs = analyze_css_zone_precipitation(
+            m,
+            inputs,
+            config=config,
+            case_name=inputs.run_name or 'case',
+            threshold_wt_pct=config.precip_threshold_wt_pct,
+            target_zones=config.precip_target_zones,
+            analysis_temperature_c=config.analysis_temperature_c,
         )
+        _plot_precipitation_heatmap_panel(
+            fig,
+            axes[3],
+            precip_outputs.zone_precip_points,
+            value_col='supersaturation_index',
+            title='Salt supersaturation/activity index',
+            cmap='magma',
+            colorbar_label='supersaturation_index',
+        )
+        _plot_precipitation_heatmap_panel(
+            fig,
+            axes[4],
+            precip_outputs.zone_precip_points,
+            value_col='meoh_wt_pct',
+            title='MeOH wt%',
+            cmap='viridis',
+            colorbar_label='meoh_wt_pct',
+        )
+        axes[5].axis('off')
 
     flow_text = _flow_info_text(m, config, inputs)
-    fig.text(0.5, 0.15, flow_text, ha='center', va='bottom', fontsize=10)
+    footer_lines = [flow_text]
     if metrics:
         metrics_lines = _metrics_lines(metrics)
-        if metrics_lines:
-            base_y = 0.03
-            line_step = 0.06
-            for i, line in enumerate(metrics_lines):
-                fig.text(0.5, base_y - i * line_step, line, ha='center', va='bottom', fontsize=9)
+        footer_lines.extend(metrics_lines)
+    for i, line in enumerate(footer_lines):
+        fig.text(0.5, 0.02 + i * 0.025, line, ha='center', va='bottom', fontsize=9 if i else 10)
 
-    fig.tight_layout(rect=(0, 0.1, 1, 1)) # leave space at bottom for text
+    fig.tight_layout(rect=(0, 0.08 + 0.02 * max(0, len(footer_lines) - 1), 1, 1))
 
     if save_dir:
         os.makedirs(save_dir, exist_ok=True)
         run_label = _safe_run_name(inputs.run_name) if inputs.run_name else "run"
         filename = f"{run_label}_{mode}.png"
-        fig.savefig(os.path.join(save_dir, filename), dpi=300)
+        fig.savefig(os.path.join(save_dir, filename), dpi=300, bbox_inches='tight')
     plt.show()
